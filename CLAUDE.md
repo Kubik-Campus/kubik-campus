@@ -53,16 +53,16 @@ Business logic must not depend on Telegram, so another client (for example Disco
 
 ### Bot (aiogram)
 - **[recommendation]** The mode is switched by `MODE=polling|webhook`: polling locally and in CI, webhook over HTTPS in production. For development, use a separate test bot from @BotFather (one token cannot be used for polling and webhook at the same time).
-- **[decision]** FSM state (where the user is in a dialog) is stored in Redis (aiogram `RedisStorage`), so a restart does not lose dialogs and the bot can run in several copies. Redis holds only dialog state, never the source of truth: everything that matters is saved in the core.
+- **[decision]** FSM state (where the user is in a dialog) is stored in Redis (aiogram `RedisStorage`), so a restart does not lose dialogs. `state_ttl`, `data_ttl` and `RedisEventIsolation` are always set. Several copies of the bot are possible only in webhook mode. Redis holds only dialog state, never the source of truth: everything that matters is saved in the core.
 - Webhook: answer `200 OK` immediately and do heavy work in the background; idempotency by `update_id`; check `secret_token` (header `X-Telegram-Bot-Api-Secret-Token`); secret path.
 - Telegram limits: about 30 messages/s overall and ~1 message/s per chat. Handle 429 (`TelegramRetryAfter`, `retry_after`) and 403 (the user blocked the bot).
 
 ### Broadcasts
 - **[decision]** The broadcast queue is durable and lives in PostgreSQL, in the separate `broadcast` schema; no external message broker. The same tables are used for reporting.
-- The core stores the campaign and one row per recipient in `broadcast.broadcast_recipients` with a status (`PENDING`, `SENT`, `FAILED`, `BLOCKED`). The bot's worker claims a batch with `FOR UPDATE SKIP LOCKED` and a lease timeout, sends it with a rate limiter and reports each result back to the core. If the worker dies, the lease expires and the batch is claimed again, so a restart does not lose or duplicate messages; several workers can run at once.
+- The core stores the campaign and one row per recipient in `broadcast.broadcast_recipients` with a status (`PENDING`, `SENT`, `FAILED`, `UNREACHABLE`). The bot's worker claims a batch through the core and gets a lease (`lease_until`, `lease_token`), sends it with a rate limiter and reports each result with the token. If the worker dies, the lease expires and unreported rows are claimed again. No message is lost, but a rare duplicate is possible (at-least-once delivery). Details: `docs/adr/005-broadcast-queue-postgresql.md`.
 - **[decision]** A broadcast can have several link buttons (text + link). **[recommendation]** They are stored in `broadcast.broadcast_buttons` (order by `position`) and sent under the message, followed by the unsubscribe button.
 - **[decision]** Presses on link buttons are not counted: the bot does not see them, and there is no redirect link.
-- Idempotency key per message, 403 (mark the recipient `BLOCKED`) and 429 (wait `retry_after`) handling, unsubscribe.
+- 403 (mark the recipient `UNREACHABLE`) and 429 (wait `retry_after`) handling, unsubscribe.
 
 ## 4. Timeline and process
 - **[decision]** Coding starts on 4 January 2027.
