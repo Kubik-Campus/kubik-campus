@@ -37,6 +37,7 @@ Business logic must not depend on Telegram, so another client (for example Disco
 - **[decision]** Monorepo: `core/` (Go), `bots/` (Python), `web/` (frontend), `deploy/`, `docs/`.
 - **[recommendation]** All business logic lives only in the core. The bot only collects input, calls the API and shows the answers.
 - If a Python library is needed inside the core, the core defines a port and a Go adapter calls a separate Python service over HTTP/gRPC (an outbound adapter).
+- Diagrams (C4, use cases, data model) are in `docs/architecture/`.
 
 ### Technologies
 - **[decision]** HTTP router: `chi` (handlers stay plain `http.Handler`; zero dependencies; route groups). Do not use Gin; do not enable `RedirectSlashes` in chi.
