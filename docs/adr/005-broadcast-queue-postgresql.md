@@ -35,14 +35,16 @@ Each row has an `attempts` counter. After 3 attempts (a setting) the row becomes
 
 | What happened | Result | Counts as an attempt |
 |---|---|---|
-| 429 | the worker waits `retry_after` from the `parameters` field of the answer; the row stays `PENDING` | no |
-| 429 with `retry_after` longer than the rest of the lease | the worker returns the unsent rows with `next_attempt_at` and claims nothing until then | no |
+| 429 | the worker waits `retry_after` from the `parameters` field of the answer and reports it to the core; the row stays `PENDING` | no |
+| 429 with `retry_after` longer than the rest of the lease | the same, but the worker does not wait with the batch: it returns the unsent rows | no |
 | 403 | `UNREACHABLE` | final |
 | 401, or the same 400 for several recipients in a row (5, a setting) | the problem is in the bot or the message, not in the recipient: the worker stops and returns the batch, these rows stay `PENDING`, the campaign becomes `ERROR` | no |
 | another 4xx for one recipient | `FAILED` | final |
 | 5xx, a timeout or a broken connection | the row stays `PENDING`, `next_attempt_at` is set with a growing delay | yes |
 | the lease ended without a report | the row is claimed again | yes |
 | the worker stops normally and returns unsent rows | the row stays `PENDING` | no |
+
+A 429 is about the whole bot, not about one worker. The core stores one shared time, "give out no rows before", and until then no worker gets a batch.
 
 A timeout is ambiguous: Telegram may have delivered the message. We retry anyway, because for important dates a rare duplicate is better than a lost message.
 
@@ -56,6 +58,7 @@ A timeout is ambiguous: Telegram may have delivered the message. We retry anyway
 | `ERROR` | stopped because of a problem with the bot or the message; the admin sees the reason |
 | `CANCELLED` | stopped by the admin, final |
 
+- When a campaign becomes `ERROR`, the core returns its rows that are `FAILED` with the same error to `PENDING`. Otherwise the first recipients, who failed before the limit was reached, would never get the message.
 - From `ERROR` the admin can go back to `SENDING` after the cause is fixed, or cancel. Recipients who already got the message do not get it again.
 - After cancelling, the core gives out no more rows. A batch that is already leased can still be sent, so cancelling takes effect after one batch at most per worker. Rows that were not sent stay `PENDING`, and the report shows them as "not sent".
 - There is no pause.
@@ -71,6 +74,6 @@ A timeout is ambiguous: Telegram may have delivered the message. We retry anyway
 
 - The same tables are used for sending and for reporting.
 - Several workers can run at once, but the Telegram limit is for the whole bot: they must share it, and ordinary replies need a part of it too.
-- The lease must be longer than the time needed to send one batch, including a possible `retry_after`.
+- The lease must be longer than the time needed to send one batch, including a short `retry_after`.
 - Delivery is at least once. If the worker sends a message and dies before reporting it, or the answer is lost in a timeout, that recipient can get it twice, because `sendMessage` has no idempotency key. Reporting after every message keeps this window small.
 - Possible later: Telegram sends a `my_chat_member` update when a user blocks or unblocks the bot in a private chat. With it, unreachable users can be skipped before a broadcast starts.
