@@ -1,0 +1,7 @@
+# The owning team is asked for a review automatically. The last matching line wins.
+
+/core/     @Kubik-Campus/core
+/bots/     @Kubik-Campus/bot
+/web/      @Kubik-Campus/product
+/deploy/   @Kubik-Campus/infra
+/.github/  @Kubik-Campus/infra
