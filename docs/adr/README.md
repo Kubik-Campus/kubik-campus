@@ -2,7 +2,7 @@
 
 One file per decision, named `NNN-short-title.md`. Copy [`000-template.md`](000-template.md) and take the next free number.
 
-An accepted record is not rewritten. If the decision changes, add a new record and set the status of the old one to "Superseded by NNN".
+Corrections and details can be added to an accepted record. If the decision itself changes, add a new record and set the status of the old one to "Superseded by NNN".
 
 | ADR | Decision | Status |
 |---|---|---|
