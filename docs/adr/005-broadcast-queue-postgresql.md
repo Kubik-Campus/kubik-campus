@@ -15,7 +15,7 @@ The core stores the campaign and one row per recipient in `broadcast.broadcast_r
 
 | Status | Meaning |
 |---|---|
-| `PENDING` | not finished; it can be leased by a worker |
+| `PENDING` | not sent yet; it can be leased only while its campaign is `SENDING` |
 | `SENT` | Telegram accepted the message |
 | `UNREACHABLE` | Telegram answered 403: the user blocked the bot, deleted the account or never started the bot |
 | `FAILED` | another permanent error, or the attempts are used up |
@@ -36,17 +36,29 @@ Each row has an `attempts` counter. After 3 attempts (a setting) the row becomes
 | What happened | Result | Counts as an attempt |
 |---|---|---|
 | 429 | the worker waits `retry_after` from the `parameters` field of the answer; the row stays `PENDING` | no |
+| 429 with `retry_after` longer than the rest of the lease | the worker returns the unsent rows with `next_attempt_at` and claims nothing until then | no |
 | 403 | `UNREACHABLE` | final |
-| another 4xx, for example 400 | `FAILED` | final |
+| 401, or the same 400 for several recipients in a row (5, a setting) | the problem is in the bot or the message, not in the recipient: the worker stops and returns the batch, these rows stay `PENDING`, the campaign becomes `ERROR` | no |
+| another 4xx for one recipient | `FAILED` | final |
 | 5xx, a timeout or a broken connection | the row stays `PENDING`, `next_attempt_at` is set with a growing delay | yes |
 | the lease ended without a report | the row is claimed again | yes |
 | the worker stops normally and returns unsent rows | the row stays `PENDING` | no |
 
 A timeout is ambiguous: Telegram may have delivered the message. We retry anyway, because for important dates a rare duplicate is better than a lost message.
 
-### Cancelling
+### Campaign status
 
-An admin can cancel a campaign (`CANCELLED`). The core then gives out no more rows of it. A batch that is already leased can still be sent, so cancelling takes effect after one batch at most per worker. There is no pause.
+| Status | Meaning |
+|---|---|
+| `DRAFT` | the admin is preparing it |
+| `SENDING` | the core gives out its rows |
+| `DONE` | set by the core when no row is `PENDING` |
+| `ERROR` | stopped because of a problem with the bot or the message; the admin sees the reason |
+| `CANCELLED` | stopped by the admin, final |
+
+- From `ERROR` the admin can go back to `SENDING` after the cause is fixed, or cancel. Recipients who already got the message do not get it again.
+- After cancelling, the core gives out no more rows. A batch that is already leased can still be sent, so cancelling takes effect after one batch at most per worker. Rows that were not sent stay `PENDING`, and the report shows them as "not sent".
+- There is no pause.
 
 ## Alternatives
 
