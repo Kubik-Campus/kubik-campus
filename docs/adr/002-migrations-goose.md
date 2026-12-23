@@ -15,7 +15,8 @@ Several people change the PostgreSQL schema in parallel branches. Queries are ge
 - `cmd/migrate` uses the goose provider with `WithSessionLocker` (a PostgreSQL advisory lock), so two overlapping deploys cannot migrate at the same time.
 - Every migration has a working `down`.
 - A merged migration is never edited. A mistake is fixed by a new migration.
-- CI runs up, down to zero and up again on a clean database, and checks `sqlc diff`. It also fails if a new migration is older than the newest one in `main`; the branch must be up to date with `main` for this check to be reliable.
+- CI runs up, down to zero and up again on a clean database, and checks `sqlc diff`. It also fails if a new migration is older than the newest one in `main`.
+- The `main` ruleset must have "Require branches to be up to date before merging" turned on together with the required CI checks. Without it the timestamp check is not reliable: two pull requests can both be green, and the one with the older migration can be merged second.
 
 ## Alternatives
 
@@ -28,4 +29,5 @@ Several people change the PostgreSQL schema in parallel branches. Queries are ge
 
 - One set of files describes the schema for both the database and `sqlc`.
 - A branch merged later can contain an older timestamp than a migration that is already applied. By default goose reports it as missing and stops. Before merging, update the branch and give the new migration a fresh timestamp.
+- After every merge the other open pull requests must be updated and run CI again. For a small team this is acceptable; if it becomes slow, a merge queue solves the same problem.
 - `down` can lose data. In production, fixing forward with a new migration is usually safer.

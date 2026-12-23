@@ -59,7 +59,7 @@ Business logic must not depend on Telegram, so another client (for example Disco
 
 ### Broadcasts
 - **[decision]** The broadcast queue is durable and lives in PostgreSQL, in the separate `broadcast` schema; no external message broker. The same tables are used for reporting.
-- The core stores the campaign and one row per recipient in `broadcast.broadcast_recipients` with a status (`PENDING`, `SENT`, `FAILED`, `UNREACHABLE`). The bot's worker claims a batch through the core and gets a lease (`lease_until`, `lease_token`), sends it with a rate limiter and reports each result with the token. If the worker dies, the lease expires and unreported rows are claimed again. No message is lost, but a rare duplicate is possible (at-least-once delivery). Details: `docs/adr/005-broadcast-queue-postgresql.md`.
+- The core stores the campaign and one row per recipient in `broadcast.broadcast_recipients` with a status (`PENDING`, `SENT`, `FAILED`, `UNREACHABLE`). The bot's worker claims a batch through the core and gets a lease (`lease_until`, `lease_token`), sends it with a rate limiter and reports each result with the token. If the worker dies, the lease expires and unreported rows are claimed again. Temporary errors are retried up to a limit of attempts, then the row is `FAILED`; 429 does not count. A rare duplicate is possible (at-least-once delivery). Details: `docs/adr/005-broadcast-queue-postgresql.md`.
 - **[decision]** A broadcast can have several link buttons (text + link). **[recommendation]** They are stored in `broadcast.broadcast_buttons` (order by `position`) and sent under the message, followed by the unsubscribe button.
 - **[decision]** Presses on link buttons are not counted: the bot does not see them, and there is no redirect link.
 - 403 (mark the recipient `UNREACHABLE`) and 429 (wait `retry_after`) handling, unsubscribe.
@@ -72,7 +72,7 @@ Business logic must not depend on Telegram, so another client (for example Disco
   - 11-19 January: registration, FAQ, programs, calculator, quiz, broadcasts, admin tools, usage analytics. No new features after 19 January (feature freeze).
   - 20-22 January: production bot, runbook, testing with 10-20 people, docs; launch on Monday 25 January.
 - **[recommendation]** Process: Scrumban. One-week iterations (Monday planning, Friday demo and retro, daily async stand-up in the team chat); pull-based flow with WIP limits (**[decision]** In progress: 1 active card per person; a card that only waits for its final check against the real core does not count; Review: 4). Done means merged to `main` through a PR with green CI. Estimates in story points (Fibonacci; one pair-day is about 3 SP); planned MVP total is about 116 SP. Done also means docs are updated (see section 6).
-- **[decision]** Repository: public monorepo. `main` accepts changes only through a PR; force push and deletion are blocked. Folders may add their own `CLAUDE.md` with rules for that part.
+- **[decision]** Repository: public monorepo. `main` accepts changes only through a PR; force push and deletion are blocked. When CI exists, its checks are required and branches must be up to date before merging. Folders may add their own `CLAUDE.md` with rules for that part.
 
 ## 5. Data, law, security
 - The bot collects applicants' personal data: we need a consent text, unsubscribe and data deletion. Agree on them with the faculty management before launch.

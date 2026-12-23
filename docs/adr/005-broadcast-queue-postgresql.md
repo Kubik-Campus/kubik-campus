@@ -18,16 +18,35 @@ The core stores the campaign and one row per recipient in `broadcast.broadcast_r
 | `PENDING` | not finished; it can be leased by a worker |
 | `SENT` | Telegram accepted the message |
 | `UNREACHABLE` | Telegram answered 403: the user blocked the bot, deleted the account or never started the bot |
-| `FAILED` | another final error |
+| `FAILED` | another permanent error, or the attempts are used up |
 
 The bot's worker calls the core over HTTP, so a database transaction cannot stay open while messages are sent. The main protection is therefore a lease:
 
-1. **Claim.** The core takes `PENDING` rows that have no lease or whose `lease_until` has passed, sets a new `lease_until` and a new `lease_token`, and returns the batch. `FOR UPDATE SKIP LOCKED` protects only this short step, so parallel claims do not take the same rows.
+1. **Claim.** The core takes `PENDING` rows of campaigns in the `SENDING` status that have no lease or whose `lease_until` has passed, and whose `next_attempt_at` has come. It sets a new `lease_until` and a new `lease_token` and returns the batch. `FOR UPDATE SKIP LOCKED` protects only this short step, so parallel claims do not take the same rows.
 2. **Send.** The worker sends messages with a rate limiter. It stops using the batch when the lease ends.
 3. **Report.** The worker reports each result with its `lease_token` right after sending. The core accepts a report only if the token matches the current one in the row, so a late report from an old worker cannot overwrite a newer result.
 4. **Recovery.** If the worker dies, the lease ends and the unreported rows can be claimed again.
 
-On a 429 the worker waits `retry_after` from the `parameters` field of the answer. Users who unsubscribed are not included.
+Users who unsubscribed are not included.
+
+### Errors and retries
+
+Each row has an `attempts` counter. After 3 attempts (a setting) the row becomes `FAILED`, so no row is retried forever.
+
+| What happened | Result | Counts as an attempt |
+|---|---|---|
+| 429 | the worker waits `retry_after` from the `parameters` field of the answer; the row stays `PENDING` | no |
+| 403 | `UNREACHABLE` | final |
+| another 4xx, for example 400 | `FAILED` | final |
+| 5xx, a timeout or a broken connection | the row stays `PENDING`, `next_attempt_at` is set with a growing delay | yes |
+| the lease ended without a report | the row is claimed again | yes |
+| the worker stops normally and returns unsent rows | the row stays `PENDING` | no |
+
+A timeout is ambiguous: Telegram may have delivered the message. We retry anyway, because for important dates a rare duplicate is better than a lost message.
+
+### Cancelling
+
+An admin can cancel a campaign (`CANCELLED`). The core then gives out no more rows of it. A batch that is already leased can still be sent, so cancelling takes effect after one batch at most per worker. There is no pause.
 
 ## Alternatives
 
@@ -41,5 +60,5 @@ On a 429 the worker waits `retry_after` from the `parameters` field of the answe
 - The same tables are used for sending and for reporting.
 - Several workers can run at once, but the Telegram limit is for the whole bot: they must share it, and ordinary replies need a part of it too.
 - The lease must be longer than the time needed to send one batch, including a possible `retry_after`.
-- Delivery is at least once. If the worker sends a message and dies before reporting it, that recipient can get it twice, because `sendMessage` has no idempotency key. Reporting after every message keeps this window small.
+- Delivery is at least once. If the worker sends a message and dies before reporting it, or the answer is lost in a timeout, that recipient can get it twice, because `sendMessage` has no idempotency key. Reporting after every message keeps this window small.
 - Possible later: Telegram sends a `my_chat_member` update when a user blocks or unblocks the bot in a private chat. With it, unreachable users can be skipped before a broadcast starts.
