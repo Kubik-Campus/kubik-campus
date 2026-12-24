@@ -23,3 +23,7 @@ gh pr create
 ```
 
 This repository is public. Never commit secrets, tokens, passwords, personal data or server addresses.
+
+## License
+
+[MIT](LICENSE)
