@@ -103,7 +103,7 @@ jobs:
           REGISTRY_TOKEN: ${{ github.token }} # works only until this job ends
         run: |
           if [[ -z "$HOST" || -z "$SSH_KEY" || -z "$KNOWN_HOSTS" ]]; then
-            echo "::error::The secrets of the "servers" environment are not set"
+            echo "::error::The secrets of the 'servers' environment are not set"
             exit 1
           fi
           umask 077
