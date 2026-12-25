@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Deploys one component. Installed on a server as /usr/local/sbin/kubik-deploy (root, 0755).
+# The CI key can run only this script, and only with these commands:
+#   check                       show that the server is ready
+#   deploy <component> <sha>    run the version built from a commit of main
+# A short-lived registry token may come on stdin.
+set -euo pipefail
+
+repo="Kubik-Campus/kubik-campus"
+api="https://api.github.com/repos/$repo"
+raw="https://raw.githubusercontent.com/$repo"
+allowed="/etc/kubik/components" # one component per line
+root="/opt/kubik"
+
+fail() {
+  echo "kubik-deploy: $*" >&2
+  exit 1
+}
+
+read -r action component sha extra <<<"${1:-}" || true
+[[ -z "${extra:-}" ]] || fail "too many arguments"
+
+case "$action" in
+  check)
+    docker version --format 'docker {{.Server.Version}}'
+    docker compose version --short
+    echo "components: $(paste -sd' ' "$allowed")"
+    exit 0
+    ;;
+  deploy) ;;
+  *) fail "unknown command" ;;
+esac
+
+if [[ -z "$component" ]] || ! grep -qxF -- "$component" "$allowed"; then
+  fail "this component does not run here"
+fi
+[[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail "a full commit SHA is required"
+
+exec 9>/run/lock/kubik-deploy.lock
+flock -w 300 9 || fail "another deploy is still running"
+
+# Only merged code: the commit must be main itself or its ancestor.
+status=$(curl -fsS --max-time 30 "$api/compare/main...$sha?per_page=1" |
+  python3 -c 'import json, sys; print(json.load(sys.stdin)["status"])') || fail "cannot check the commit"
+[[ "$status" == "identical" || "$status" == "behind" ]] || fail "the commit is not in main"
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+export DOCKER_CONFIG="$work/docker"
+mkdir -p "$DOCKER_CONFIG"
+IFS= read -r -t 10 token || true
+if [[ -n "${token:-}" ]]; then
+  docker login ghcr.io -u x-access-token --password-stdin <<<"$token" >/dev/null 2>&1 || fail "registry login failed"
+fi
+
+dir="$root/$component"
+mkdir -p "$dir"
+curl -fsS --max-time 30 -o "$work/compose.yml" "$raw/$sha/deploy/$component/compose.yml" || fail "no compose file"
+
+compose() { # <compose file> <image tag> <command...>
+  IMAGE_TAG="$2" docker compose -p "kubik-$component" -f "$1" "${@:3}"
+}
+
+compose "$work/compose.yml" "$sha" pull --quiet || fail "cannot pull the images, nothing was changed"
+
+if ! compose "$work/compose.yml" "$sha" up -d --wait --wait-timeout 120 --remove-orphans; then
+  compose "$work/compose.yml" "$sha" ps -a || true
+  if [[ -f "$dir/compose.yml" && -f "$dir/release" ]]; then
+    old=$(<"$dir/release")
+    compose "$dir/compose.yml" "$old" up -d --wait --wait-timeout 120 --remove-orphans ||
+      fail "the new version did not start and the return to $old failed"
+    fail "the new version did not start, $old is running again"
+  fi
+  fail "the new version did not start"
+fi
+
+install -m 0644 "$work/compose.yml" "$dir/compose.yml"
+echo "$sha" >"$dir/release"
+docker image prune -af --filter "until=168h" >/dev/null
+echo "$component $sha is running"
